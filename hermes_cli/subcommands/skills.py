@@ -85,6 +85,8 @@ def build_skills_parser(subparsers, *, cmd_skills: Callable) -> None:
     skills_audit = skills_subparsers.add_parser("audit", help="Re-scan installed hub skills")
     skills_audit.add_argument("name", nargs="?", help="Specific skill to audit (default: all)")
     _flag(skills_audit, "--deep", help="Run AST-level analysis on Python files (opt-in diagnostic)")
+    _flag(skills_audit, "--no-write",
+          help="Report only — do not record the new verdicts in the hub lockfile")
 
     skills_uninstall = skills_subparsers.add_parser(
         "uninstall", help="Remove a hub-installed skill")

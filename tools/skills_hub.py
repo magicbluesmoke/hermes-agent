@@ -434,6 +434,34 @@ class HubLockFile(_JsonStateFile):
     def list_installed(self) -> list[dict]:
         return [{"name": name, **entry} for name, entry in self.load()["installed"].items()]
 
+    def record_scan(self, name: str, scan_verdict: str,
+                    scan_provenance: Optional[dict[str, Any]] = None) -> bool:
+        """Refresh an installed skill's scan result, leaving install provenance untouched.
+
+        ``hermes skills audit`` re-scans what is already installed. Without this writer the lock's
+        ``scan_verdict`` stayed frozen at install time, so a skill installed before ``skills_guard``
+        existed kept ``backfilled`` forever and "never scanned" was indistinguishable from "scanned
+        clean" (#156226). Returns True when the lock actually changed."""
+        # "fresh" is a per-run cache hit/miss flag, not part of the attestation: keeping it would
+        # make every audit look like a change (True on a fresh scan, False on a cache hit).
+        provenance = {k: v for k, v in (scan_provenance or {}).items() if k != "fresh"}
+        scanned_at = provenance.get("scanned_at") or datetime.now(UTC).isoformat()
+
+        def record(data: dict) -> bool:
+            entry = data.get("installed", {}).get(name)
+            if not isinstance(entry, dict):
+                return False
+            if (entry.get("scan_verdict") == scan_verdict
+                    and entry.get("scanned_at") == scanned_at
+                    and entry.get("scan_provenance") == provenance):
+                return False
+            entry["scan_verdict"] = scan_verdict
+            entry["scan_provenance"] = provenance
+            entry["scanned_at"] = scanned_at
+            return True
+
+        return self._update(record, ensure_ascii=False)
+
     def by_identifier(self) -> dict[str, dict]:
         """Installed entries keyed by identifier. A ClawHub row is also keyed by the
         ``clawhub/<slug>`` id a catalog card installs, since the lock records ``@owner/slug``.

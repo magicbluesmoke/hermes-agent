@@ -1176,12 +1176,17 @@ def do_update(name: Optional[str] = None, console: Optional[Console] = None,
 
 
 def do_audit(name: Optional[str] = None, console: Optional[Console] = None,
-             deep: bool = False) -> None:
-    """Re-scan installed hub skills; ``deep`` adds an AST diagnostic (review aid, not a gate)."""
-    from tools.skills_hub import HubLockFile, SKILLS_DIR
-    from tools.skills_guard import scan_skill, format_scan_report
+             deep: bool = False, write: bool = True) -> None:
+    """Re-scan installed hub skills; ``deep`` adds an AST diagnostic (review aid, not a gate).
+
+    By default the verdict and its provenance are also persisted to the lockfile, so a skill that
+    scans clean stops being reported as ``backfilled`` ("never scanned") — see #156226. ``write=False``
+    keeps the display-only behaviour."""
+    from tools.skills_hub import HubLockFile, HUB_DIR, SKILLS_DIR
+    from tools.skills_guard import scan_skill_cached, format_scan_report
     c = console or _console
-    installed = HubLockFile().list_installed()
+    lock = HubLockFile()
+    installed = lock.list_installed()
     if not installed:
         c.print("[dim]No hub-installed skills to audit.[/]\n")
         return
@@ -1192,16 +1197,37 @@ def do_audit(name: Optional[str] = None, console: Optional[Console] = None,
     c.print(f"\n[bold]Auditing {len(targets)} skill(s)...[/]\n")
     if deep:
         from tools.skills_ast_audit import ast_scan_path, format_ast_report
+    tally: dict[str, int] = {}
+    written = 0
     for entry in targets:
         skill_path = SKILLS_DIR / entry["install_path"]
         if not skill_path.exists():
             c.print(f"[yellow]Warning:[/] {entry['name']} — path missing: {entry['install_path']}")
             continue
-        c.print(format_scan_report(scan_skill(skill_path, source=_untrusted_scan_source(
-            entry.get("identifier", ""), entry.get("source", "")))))
+        # Cached scan: writes .hub/scan-cache (so repeat audits of unchanged content are cheap) and
+        # returns the provenance dict the lockfile records.
+        result, provenance = scan_skill_cached(
+            skill_path,
+            source=_untrusted_scan_source(entry.get("identifier", ""), entry.get("source", "")),
+            source_url=entry.get("identifier", ""),
+            cache_dir=HUB_DIR / "scan-cache",
+        )
+        c.print(format_scan_report(result))
         if deep:
             c.print(format_ast_report(ast_scan_path(skill_path), skill_name=entry["name"]))
+        tally[result.verdict] = tally.get(result.verdict, 0) + 1
+        if write:
+            try:
+                written += bool(lock.record_scan(entry["name"], result.verdict, provenance))
+            except (OSError, ValueError):
+                c.print(f"[yellow]Warning:[/] {entry['name']} — verdict not persisted to the lockfile")
         c.print()
+    if write and tally:
+        summary = ", ".join(f"{count} {verdict}" for verdict, count in sorted(tally.items()))
+        c.print(f"[dim]Scanned {sum(tally.values())} skill(s): {summary}; "
+                f"{written} lock entr{'y' if written == 1 else 'ies'} updated.[/]\n")
+    elif tally:
+        c.print("[dim]Display only (--no-write): nothing recorded in the lockfile.[/]\n")
 
 
 # --- uninstall / reset / bundled-skill management ---
@@ -1632,7 +1658,8 @@ _CLI_ACTIONS = {
                               enabled_only=getattr(a, "enabled_only", False)),
     "check": lambda a: do_check(name=getattr(a, "name", None)),
     "update": lambda a: do_update(name=getattr(a, "name", None), force=getattr(a, "force", False)),
-    "audit": lambda a: do_audit(name=getattr(a, "name", None), deep=getattr(a, "deep", False)),
+    "audit": lambda a: do_audit(name=getattr(a, "name", None), deep=getattr(a, "deep", False),
+                                write=not getattr(a, "no_write", False)),
     "uninstall": lambda a: do_uninstall(a.name, skip_confirm=getattr(a, "yes", False)),
     "reset": lambda a: do_reset(a.name, restore=getattr(a, "restore", False),
                                 skip_confirm=getattr(a, "yes", False)),
@@ -1735,7 +1762,7 @@ _SLASH_ACTIONS = {
         name=next((a for a in args if not a.startswith("--")), None), console=c,
         force="--force" in args),
     "audit": lambda args, c: do_audit(name=_first_positional(args), console=c,
-                                      deep="--deep" in args),
+                                      deep="--deep" in args, write="--no-write" not in args),
     "uninstall": lambda args, c: do_uninstall(
         args[0], console=c, skip_confirm=True, invalidate_cache="--now" in args),
     "reset": lambda args, c: do_reset(

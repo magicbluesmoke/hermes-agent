@@ -17,6 +17,9 @@ import sys
 import threading
 import time
 import types
+from pathlib import Path
+
+HOME = str(Path.home())
 
 HERE = __file__  # noqa: F841 (kept for clarity)
 
@@ -37,8 +40,13 @@ OLD = re.compile(
     r"(\s+([^>|;&]|'[^']*'|\"[^\"]*\")*)?$"
 )
 
-# (command, old_verdict) — new must agree with old EXCEPT the two python3-script
-# entries, which old could never match due to stray literal quotes (dead branch).
+# (command, expected new verdict) — new must agree with old EXCEPT the python3-script
+# entry, which old could never match due to stray literal quotes (dead branch).
+# The allowlist is deliberately narrow: python3 safe-passes only under the literal
+# ~/.hermes/scripts/, $HOME/.hermes/scripts/ or .hermes/scripts/ prefixes. An
+# absolute path spells out a home directory instead of the anchor, so it falls to
+# the verifier on purpose (2026-11-15 decision: keep the allowlist narrow rather
+# than teach the regex to recognise every absolute spelling).
 CORPUS = [
     ("ls", True), ("pwd", True), ("date", True), ("df -h", True),
     ("du -sh ~/src", True), ("free -h", True), ("uptime", True),
@@ -56,12 +64,14 @@ CORPUS = [
     ("git remote -v", True), ("git show HEAD", True),
     ("git rev-parse HEAD", True), ("ps -eo pid | head", False),
     ("grep -E 'x|y' f", True), ("sudo rm -rf /", False),
-    ("rm -rf /home/michael/Desktop/x", False), ("date '+%Y-%m-%d'", True),
+    (f"rm -rf {HOME}/Desktop/x", False), ("date '+%Y-%m-%d'", True),
     ("grep a | grep b", False), ("sed 's|/a/b|/c/d|' f", True),
     ("echo $(date)", True), ("echo it's", True), ("cat 'a' | head", False),
-    # python3 script entries: old_verdict False is the DEAD-BRANCH bug; new is True.
+    # python3 script entries: old_verdict False is the DEAD-BRANCH bug; the anchored
+    # form is True. The absolute spelling stays unlisted -> False, by policy.
     ("python3 ~/.hermes/scripts/kanban_recovery.py", True),
-    ("python3 /home/michael/.hermes/scripts/redos_probe.py", True),
+    ("python3 $HOME/.hermes/scripts/kanban_recovery.py", True),
+    (f"python3 {HOME}/.hermes/scripts/redos_probe.py", False),
 ]
 
 

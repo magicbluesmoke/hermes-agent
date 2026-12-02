@@ -1,0 +1,51 @@
+# Attempt gate for laya-tool-risk (project-quality-gates/scripts/attempt_gate.py).
+#
+# This tree is not a git repository, so the gate snapshots a file walk instead of
+# `git ls-files`; `exclude` keeps the 11MB decisions.jsonl log out of every
+# snapshot. The oracle is the guard harnesses: each prints "PASSED: n  FAILED: m"
+# and exits non-zero on failure, so the gate runs them, sums the tallies, and
+# rejects any attempt that loses a single check.
+#
+# test_safe_terminal.py reports "OK: n verdicts match" instead of a PASSED tally, so
+# it contributes to the exit code but not to the summed metric — losing it still
+# rejects, it just cannot raise the count. Kept that way rather than reshaping a
+# security harness's output to suit a gate.
+#
+# Two checks, on purpose:
+#   guards   - the deterministic harnesses, hermetic, no network. These decide.
+#   failover - test_failover_chain.py drives the REAL :8082 router (Ornith 9B):
+#              when the model is busy it fails with "diag has 1 attempt /
+#              attempt error empty" and passes again on the next run. Marked
+#              `optional = true` so a flake is recorded as an advisory instead of
+#              masquerading as a code regression. It still shows in every record.
+
+[attempt]
+run_dir = ".attempt_gate"
+max_attempts = 3
+zero_streak = 1
+restore_on_reject = true
+min_delta = 0.0
+max_file_mb = 10
+exclude = ["decisions.jsonl", "*.jsonl", "*.pyc"]
+
+# Pre-warm the judge model before the harnesses: the reload is ~48s after idle and the
+# failover harness calls the REAL router, so a cold model reads as a failure. Optional and
+# metric-free — it changes the environment, not the code under test.
+[[attempt.check]]
+name = "prewarm"
+command = "python3 $HOME/.hermes/scripts/warm_aux_router.py --quiet"
+optional = true
+timeout = 180
+
+[[attempt.check]]
+name = "guards"
+command = '''fail=0; for f in test_*.py; do case $f in test_failover_chain.py) continue;; esac; out=$({python} "$f" 2>&1) || fail=1; echo "$out"; done; exit $fail'''
+extract = 'PASSED: ([0-9]+)'
+sum_matches = true
+timeout = 600
+
+[[attempt.check]]
+name = "failover"
+command = "{python} test_failover_chain.py"
+optional = true
+timeout = 300

@@ -1,0 +1,23 @@
+{
+  "scope": [],
+  "files": [
+    "__init__.py",
+    "gate_config.toml",
+    "plugin.yaml",
+    "stats.py",
+    "test_backstop_policy.py",
+    "test_failover_chain.py",
+    "test_force_push_guard.py",
+    "test_log_fields.py",
+    "test_readonly_pipeline.py",
+    "test_safe_terminal.py",
+    "test_write_scoping.py"
+  ],
+  "skipped": [],
+  "excludes": [
+    "decisions.jsonl",
+    "*.jsonl",
+    "*.pyc"
+  ],
+  "attempt": 3
+}
